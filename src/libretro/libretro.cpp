@@ -93,8 +93,35 @@ PUBLIC_SYMBOL bool retro_load_game(const struct retro_game_info *info) {
 
     std::span<const retro_game_info> content = info ? std::span(info, 1) : std::span<const retro_game_info>();
 
-    return MelonDsDs::Core.LoadGame(MelonDsDs::MELONDSDS_GAME_TYPE_NDS, content);
-}
+        bool result = MelonDsDs::Core.LoadGame(MelonDsDs::MELONDSDS_GAME_TYPE_NDS, content);
+
+        if (result) {
+            // Register the DS's main RAM with the frontend's memory map system.
+            // This is separate from RETRO_MEMORY_SYSTEM_RAM (used by cheat search):
+            // SET_MEMORY_MAPS enables address-based reads via READ_CORE_MEMORY,
+            // which the network command interface, RetroAchievements, and some
+            // debuggers rely on.
+            void* ram = MelonDsDs::Core.GetMemoryData(RETRO_MEMORY_SYSTEM_RAM);
+            size_t ram_size = MelonDsDs::Core.GetMemorySize(RETRO_MEMORY_SYSTEM_RAM);
+            if (ram && ram_size > 0) {
+                retro_memory_descriptor descriptors[] = {{
+                    RETRO_MEMDESC_SYSTEM_RAM,  // flags
+                    ram,                        // ptr
+                    0,                          // offset
+                    0x02000000,                 // start: DS main RAM base address
+                    0,                          // select: no address masking
+                    0,                          // disconnect
+                    ram_size,                   // len
+                    nullptr,                    // addrspace: single unnamed space
+                }};
+                retro_memory_map memmap = { descriptors, 1 };
+                retro::environment(RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &memmap);
+                retro::debug("Registered main RAM memory map: {} bytes at 0x02000000", ram_size);
+            }
+        }
+
+        return result;
+    }
 
 PUBLIC_SYMBOL void retro_get_system_av_info(struct retro_system_av_info *info) {
     ZoneScopedN(TracyFunction);
